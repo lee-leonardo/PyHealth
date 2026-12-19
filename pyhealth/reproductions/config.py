@@ -92,6 +92,10 @@ class PatientSplitConfig(_Config):
         return ratios
 
 
+class PTBXLSplitConfig(_Config):
+    strategy: Literal["ptbxl"]
+
+
 _Scalar = str | bool | int | FiniteFloat
 
 
@@ -151,9 +155,21 @@ class Controls(_Config):
 
     dataset: _Component
     task: _Component
-    split: PatientSplitConfig
+    split: PatientSplitConfig | PTBXLSplitConfig
     seeds: list[Annotated[int, Field(ge=0, lt=2**32)]] = Field(min_length=1)
     deviations: list[str] = Field(default_factory=list)
+
+    @field_validator("split", mode="before")
+    @classmethod
+    def parse_split(cls, value):
+        # Keep errors on YAML paths such as controls.split.ratios.
+        if isinstance(value, dict):
+            if value.get("strategy") == "patient":
+                return PatientSplitConfig.model_validate(value)
+            if value.get("strategy") == "ptbxl":
+                return PTBXLSplitConfig.model_validate(value)
+            raise ValueError("Expected split strategy patient or ptbxl")
+        return value
 
     @field_validator("dataset", "task", mode="before")
     @classmethod
@@ -169,6 +185,11 @@ class Controls(_Config):
 
     def benchmark_split(self) -> dict:
         """ModelBenchmark passes one seed at a time to the splitter."""
+        if self.split.strategy == "ptbxl":
+            return {
+                "target": "pyhealth.reproductions.ptbxl.PTBXLFolds",
+                "params": {"seeds": self.seeds.copy()},
+            }
         return {
             "target": "pyhealth.datasets.PatientSplit",
             "params": {"ratios": self.split.ratios.copy(), "seeds": self.seeds.copy()},

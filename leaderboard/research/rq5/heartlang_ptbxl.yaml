@@ -1,0 +1,24 @@
+paper:
+  title: "Reading Your Heart: Learning ECG Words and Sentences via Pre-training ECG Language Model"
+  citation: >-
+    Jin J, Wang H, Li H, Li J, Pan J, Hong S. Reading Your Heart: Learning ECG Words and Sentences via Pre-training
+    ECG Language Model. ICLR 2025. https://arxiv.org/abs/2502.10707v1
+  locator: "Table 1, HeartLang (Ours), PTBXL-Super, 100% labels"
+  dataset: PTB-XL
+  task: 12-lead ECG linear probe for five diagnostic superclasses
+  metrics:
+    - name: roc_auc_macro
+      reported_value: 0.8752
+controls:
+  dataset: PTBXLDataset
+  task: PTBXLHeartLangClassification
+  split:
+    strategy: ptbxl
+  seeds: [0]
+  deviations:
+    - PyHealth freezes the encoder in evaluation mode and caches its CLS features for training and validation. The authors keep dropout active during training.
+    - PyHealth uses its own head initialization and minibatch order.
+reproduction:
+  model: pyhealth.models.HeartLang
+baseline:
+  model: logistic_regression

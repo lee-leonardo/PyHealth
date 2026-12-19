@@ -40,10 +40,14 @@ class Reproduction:
         experiment: Experiment,
         *,
         device: str = "cpu",
+        smoke_test: bool = False,
         exclude_paper_gap: Iterable[str] = (),
     ):
         self.experiment = experiment
         self.device = device
+        self.smoke_test = smoke_test
+        if smoke_test and experiment.controls.split.strategy != "ptbxl":
+            raise ValueError("--smoke-test is only supported for the PTB-XL protocol")
         self.excluded = set(exclude_paper_gap)
         if not self.excluded.issubset(experiment.metric_names):
             raise ValueError("Excluded gaps must name paper metrics")
@@ -57,7 +61,7 @@ class Reproduction:
         """
         experiment = self.experiment
         controls = experiment.controls
-        return {
+        task = {
             "task": {
                 "id": controls.task.name,
                 "target": f"pyhealth.tasks.{controls.task.name}",
@@ -103,6 +107,12 @@ class Reproduction:
                 },
             ],
         }
+
+        if controls.split.strategy == "ptbxl":
+            from .ptbxl import configure
+
+            configure(task, self.smoke_test)
+        return task
 
     def run(
         self,
@@ -179,10 +189,19 @@ class Reproduction:
                 "paths": {"output_dir": str(root), "cache_dir": str(root / "cache")},
             }
             task["task"]["dataset"]["root"] = str(data_root)
+            if controls.split.strategy == "ptbxl":
+                from .ptbxl import bind_data
+
+                bind_data(task, data_root, root)
             results = ModelReproduction(env, [task]).run()
             scores = collect_scores(results, task, root)
         reported = {m.name: m.reported_value for m in experiment.paper.metrics}
         rows = compare(scores, reported, self.excluded)
+        if self.smoke_test:
+            rows = {
+                key: {role: row[role] for role in ("reproduction", "baseline")}
+                for key, row in rows.items()
+            }
         report = {
             "paper": experiment.paper.model_dump(),
             "deviations": controls.deviations,

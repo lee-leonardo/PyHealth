@@ -72,12 +72,16 @@ class SavedRun:
         self.training_metrics = metrics
         self.training_commit = report["commit"]
         self.training_modified = report.get("local_source_changes")
-        self.ratios = plan["split"]["params"]["ratios"]
+        if saved.get("protocol") != plan.get("protocol"):
+            raise ValueError(
+                "Saved protocol differs. Use the same --smoke-test setting."
+            )
+        self.ratios = plan["split"]["params"].get("ratios")
         self.dataset = plan["task"]["dataset"]["target"].split(".")[-1]
         self.task = plan["task"]["id"]
         self.seeds = plan["split"]["params"]["seeds"]
         self.metrics = plan["training"]["metrics"]
-        self.batch_size = training["batch_size"]
+        self.batch_size = training.get("encoder_batch_size", training["batch_size"])
         if not (self.root / "cache").is_dir():
             raise ValueError("Missing processed sample cache")
         for role in self.models:
@@ -120,7 +124,10 @@ class SavedRun:
         samples = SampleDataset(
             str(paths[0]), dataset_name=self.dataset, task_name=self.task
         )
-        if samples.fit_split != PatientSplit(ratios=self.ratios, seed=seed).to_dict():
+        if self.ratios is None:
+            if not samples.fit_split or samples.fit_split.get("kind") != "ptbxl":
+                raise ValueError("Expected saved PTB-XL folds")
+        elif samples.fit_split != PatientSplit(ratios=self.ratios, seed=seed).to_dict():
             raise ValueError(f"Seed {seed}: processors fitted on a different split")
         return samples
 
@@ -129,7 +136,12 @@ class SavedRun:
     ) -> tuple[SampleDataset, SampleDataset, SampleDataset]:
         """Restore exact sample indices and verify the patients recorded by both roles."""
         samples = self.samples(seed)
-        split = PatientSplit(ratios=self.ratios, seed=seed)
+        if self.ratios is None:
+            from .ptbxl import PTBXLFolds
+
+            split = PTBXLFolds(folds=samples.fit_split["folds"], seed=seed)
+        else:
+            split = PatientSplit(ratios=self.ratios, seed=seed)
         expected = split.split_indices(samples.patient_to_index)
         try:
             with np.load(
@@ -172,12 +184,13 @@ class SavedRun:
         """Rebuild the model using its training schema and score only held-out samples."""
         checkpoint = self.seed_dir(role, seed) / "best.ckpt"
         model = self.models[role]
+        params = model.get("params", {}).copy()
+        if self.ratios is None and role == "reproduction":
+            params["pretrained"] = False  # best.ckpt includes the entire encoder
         set_seed(seed)
         try:
             trainer = Trainer(
-                model=_resolve(model["target"])(
-                    dataset=train, **model.get("params", {})
-                ),
+                model=_resolve(model["target"])(dataset=train, **params),
                 checkpoint_path=str(checkpoint),
                 metrics=self.metrics,
                 device=device,

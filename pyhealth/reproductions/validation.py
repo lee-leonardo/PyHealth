@@ -67,7 +67,28 @@ def preflight(experiment: Experiment) -> None:
             raise ValueError(f"{field}.params: {exc}") from exc
 
     try:
-        schema = task(**controls.task.params).output_schema
+        if controls.split.strategy == "ptbxl":
+            if (
+                controls.dataset.name,
+                controls.task.name,
+                experiment.reproduction.model,
+                experiment.baseline.model,
+            ) != (
+                "PTBXLDataset",
+                "PTBXLHeartLangClassification",
+                "pyhealth.models.HeartLang",
+                "logistic_regression",
+            ):
+                raise ValueError(
+                    "ptbxl requires PTBXLDataset, PTBXLHeartLangClassification, HeartLang and logistic_regression"
+                )
+            if "roc_auc_macro" not in experiment.metric_names:
+                raise ValueError(
+                    "PTBXL-Super requires roc_auc_macro for checkpoint selection"
+                )
+            schema = task.output_schema
+        else:
+            schema = task(**controls.task.params).output_schema
     except (TypeError, ValueError, AttributeError, ImportError) as exc:
         raise ValueError(
             f"controls.task: unsupported preflight for {task.__name__}: {exc}"

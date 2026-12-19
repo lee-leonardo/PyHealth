@@ -12,6 +12,76 @@ Only validate trusted files. Resolving a model path imports Python code.
 The command prints the paper title and exits with status zero when the
 preflight passes. An invalid file or unsupported output returns a nonzero status.
 
+## HeartLang on PTBXL-Super
+
+The [experiment](heartlang_ptbxl.yaml) cites [Jin et al., Table 1](https://arxiv.org/html/2502.10707v1),
+the HeartLang row with 100% of training labels. The published macro AUROC
+is 87.52% (0.8752). This experiment trains a linear head on the published
+encoder. It does not repeat encoder pretraining.
+
+### Check the full workflow on a small subset
+
+Install PyHealth with the `ptbxl` extra and `huggingface_hub` in your environment.
+Run the following from the checkout. Choose a new private data directory.
+The preparation script downloads open-access [PTB-XL 1.0.3](https://physionet.org/content/ptb-xl/1.0.3/)
+records. The first training invocation downloads the port's pinned
+[pretrained weights](https://huggingface.co/PKUDigitalHealth/HeartLang) (about 535 MB).
+
+```sh
+EXPERIMENT=leaderboard/research/rq5/heartlang_ptbxl.yaml
+SMALL_DATA="$HOME/ptbxl-smoke"
+OUTPUT_DIR="$HOME/rq5-runs"
+python -m pyhealth.reproductions "$EXPERIMENT" --validate-only
+python examples/ecg/prepare_heartlang_smoke.py "$SMALL_DATA"
+python -m pyhealth.reproductions "$EXPERIMENT" --smoke-test \
+  --data-root "$SMALL_DATA" --output-dir "$OUTPUT_DIR"
+```
+
+Set `SAVED_RUN` to the private directory printed by training. To evaluate
+the saved weights, run
+
+```sh
+python -m pyhealth.reproductions "$EXPERIMENT" --smoke-test \
+  --evaluate-from "$SAVED_RUN" --output-dir "$OUTPUT_DIR"
+```
+
+This check uses 18 deliberately selected ECGs covering all ten folds, with
+8 training, 5 validation and 5 test records. Two epochs and small batches
+exercise the pipeline. The label-selected sample cannot estimate performance.
+Smoke mode omits gaps and winners, disables export and must also be selected
+on replay. Evaluation loads the complete saved model without downloading the
+encoder again.
+
+### Run the full protocol
+
+Set `DATA_ROOT` to a complete PTB-XL 1.0.3 directory containing the original
+`ptbxl_database.csv`, `scp_statements.csv` and `records100/`. The runner checks
+the original database CSV by SHA-256 before a full run. It accepts no split
+ratios for this protocol.
+
+```sh
+python -m pyhealth.reproductions "$EXPERIMENT" \
+  --data-root "$DATA_ROOT" --output-dir "$OUTPUT_DIR" --device cuda
+```
+
+Both roles use 12 leads at 100 Hz, folds 1–8 for training, 9 for validation
+and 10 for testing. Training seed 0 does not alter these assignments.
+The sorted label order is CD, HYP, MI, NORM, STTC. The baseline is PyHealth's
+LogisticRegression on heartbeat words, lead IDs and time IDs with its own
+learned projections. It has no access to HeartLang embeddings.
+
+The [authors' script](https://github.com/PKUDigitalHealth/HeartLang/blob/a08afd8117e813fee212a1ac283db4a7140a4669/scripts/finetune/PTBXL/12Leads/super/base_super_linear_prob.sh)
+sets 100 epochs, batch size 256, AdamW with peak learning rate 0.005 and
+weight decay 0.05. Both roles use a 10-epoch linear warmup followed by
+per-update cosine decay toward 0.00001. Select the highest validation macro
+AUROC and evaluate that checkpoint on the held-out fold.
+
+The [original training loop](https://github.com/PKUDigitalHealth/HeartLang/blob/a08afd8117e813fee212a1ac283db4a7140a4669/engine_for_finetuning.py#L60)
+uses training mode. PyHealth keeps the frozen backbone in evaluation mode
+and computes its training and validation features once in memory. This
+disables encoder dropout during head training. Report this deviation alongside
+any full-cohort results.
+
 ## Validation example
 
 A ready-to-validate copy is available in [example.yaml](example.yaml).
@@ -60,9 +130,9 @@ All four sections are required. Use unique keys and nonblank text.
 | `paper.locator` | Optional table, row or figure identifying the claim. |
 | `paper.dataset`, `paper.task` | Descriptions from the paper. |
 | `paper.metrics` | Nonempty list of mappings, each with a unique PyHealth `name` and finite numeric `reported_value` on the scorer’s scale. |
-| `controls.dataset`, `controls.task` | Public class names exported by `pyhealth.datasets` and `pyhealth.tasks`. Use a name or a mapping with `name` and `params`. |
-| `controls.split.strategy` | Required. Only `patient` is supported. |
-| `controls.split.ratios` | Exactly three finite positive fractions in train, validation, test order. Their sum must be within 0.000001 of 1. |
+| `controls.dataset`, `controls.task` | Public class names exported by `pyhealth.datasets` and `pyhealth.tasks`. Use a name or a mapping with `name` and `params`. The PTB-XL protocol supplies the SCP vocabulary at run time. |
+| `controls.split.strategy` | Use `patient` for random patient splits or `ptbxl` for the HeartLang example. |
+| `controls.split.ratios` | For `patient` only. Exactly three finite positive fractions in train, validation, test order. Their sum must be within 0.000001 of 1. |
 | `controls.deviations` | Optional list of nonblank descriptions of differences from the paper. An empty or omitted list means no deviations were recorded. |
 | `controls.seeds` | Nonempty list of distinct integers from 0 through 4294967295. |
 | `reproduction.model` | Fully qualified public class path to a PyHealth BaseModel subclass. |
@@ -76,7 +146,7 @@ Never put paths, credentials or patient information in these fields. Parameters
 are included in reports. The runner owns the dataset root, device, seeds,
 split and training settings. The GRU shortcut fixes `rnn_type`.
 
-The validator rejects scalar splits, missing ratios and unknown fields. Keep
+The validator rejects scalar splits, missing patient ratios and unknown fields. Keep
 local paths and device settings outside the YAML. If a study specifies official
 folds, wait for a compatible split strategy instead of substituting random
 patient partitions.
@@ -138,7 +208,7 @@ entire directory private, including caches, patient splits, logs, processors
 and checkpoints. Keep it outside the checkout. The default device is CPU.
 CUDA and MPS are optional.
 
-Both roles train once per seed for all requested metrics. The shared protocol
+Both roles train once per seed for all requested metrics. The generic protocol
 uses 10 epochs, batches of 64, AdamW with learning rate 0.001, weight decay 0
 and maximum gradient norm 5. Trainer restores the checkpoint with the lowest
 validation loss before test scoring. The reproduction runner requires

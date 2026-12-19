@@ -58,25 +58,35 @@ class ModelReproduction(ModelBenchmark):
         set_seed(seed)
         handlers = list(logger.handlers)
         try:
+            constructor = _resolve(model["target"])
+            is_probe = task.get("protocol", {}).get("name") == "HeartLang PTBXL-Super"
+            if is_probe and model["id"] == "reproduction":
+                from .ptbxl import FrozenProbe
+
+                constructor = FrozenProbe
             trainer = Trainer(
-                model=_resolve(model["target"])(
-                    dataset=train, **model.get("params", {})
-                ),
+                model=constructor(dataset=train, **model.get("params", {})),
                 metrics=training["metrics"],
                 device=self.device,
                 output_path=str(output_dir),
                 exp_name=seed_name,
             )
-            trainer.train(
-                train_dataloader=get_dataloader(
-                    train, batch_size, shuffle=True, seed=seed
-                ),
-                val_dataloader=get_dataloader(validation, batch_size),
-                epochs=training["epochs"],
-                optimizer_class=_resolve(optimizer["target"]),
-                optimizer_params=optimizer["params"],
-                **options,
-            )
+            if is_probe:
+                from .ptbxl import fit
+
+                fit(trainer, train, validation, seed, training)
+                batch_size = training["encoder_batch_size"]
+            else:
+                trainer.train(
+                    train_dataloader=get_dataloader(
+                        train, batch_size, shuffle=True, seed=seed
+                    ),
+                    val_dataloader=get_dataloader(validation, batch_size),
+                    epochs=training["epochs"],
+                    optimizer_class=_resolve(optimizer["target"]),
+                    optimizer_params=optimizer["params"],
+                    **options,
+                )
             # Trainer restores best.ckpt when available, otherwise it silently
             # keeps the last epoch. Never score that fallback as a reproduction.
             if not checkpoint.is_file():

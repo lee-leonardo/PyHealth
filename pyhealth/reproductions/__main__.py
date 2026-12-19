@@ -33,6 +33,8 @@ def _portable_command(args: argparse.Namespace) -> str:
         f'{source} --output-dir "$OUTPUT_DIR" '
         f"--device {shlex.quote(args.device)}"
     )
+    if args.smoke_test:
+        command += " --smoke-test"
     for key in args.exclude_paper_gap:
         command += f" --exclude-paper-gap {shlex.quote(key)}"
     return command + (" --export" if args.export else "")
@@ -85,6 +87,11 @@ def main(argv: list[str] | None = None) -> None:
         metavar="METRIC",
         help="Withhold the paper gap for an incompatible metric. Repeat as needed.",
     )
+    parser.add_argument(
+        "--smoke-test",
+        action="store_true",
+        help="Run the short PTB-XL wiring check without paper comparisons or export.",
+    )
     args = parser.parse_args(argv)
     args.exclude_paper_gap = list(dict.fromkeys(args.exclude_paper_gap))
     if args.validate_only and (
@@ -93,11 +100,18 @@ def main(argv: list[str] | None = None) -> None:
         parser.error(
             "--validate-only checks the YAML only. Omit --data-root and --evaluate-from."
         )
+    if args.smoke_test and args.export:
+        parser.error("Smoke tests cannot be exported")
+    if args.smoke_test:
+        print("Smoke test only. Scores are not paper results.")
     try:
         experiment = load_experiment(args.experiment)
         print(experiment.paper.title, flush=True)
         reproduction = Reproduction(
-            experiment, device=args.device, exclude_paper_gap=args.exclude_paper_gap
+            experiment,
+            device=args.device,
+            smoke_test=args.smoke_test,
+            exclude_paper_gap=args.exclude_paper_gap,
         )
         print(json.dumps(reproduction.plan(), indent=2))
         print(f"Device: {args.device}")
