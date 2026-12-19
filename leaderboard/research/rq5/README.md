@@ -52,6 +52,13 @@ Smoke mode omits gaps and winners, disables export and must also be selected
 on replay. Evaluation loads the complete saved model without downloading the
 encoder again.
 
+**CPU smoke-test evidence (seed 0).** At commit
+`6b388be860229248b3bba9334c2fb7b779dfe752`, the commands above produced
+identical patient assignments for both models. HeartLang and logistic
+regression each scored 0.40 macro AUROC on the five test ECGs. Reloading
+the saved checkpoints reproduced both scores exactly. This verifies the
+training and replay workflow only. The full-cohort comparison remains open.
+
 ### Run the full protocol
 
 Set `DATA_ROOT` to a complete PTB-XL 1.0.3 directory containing the original
