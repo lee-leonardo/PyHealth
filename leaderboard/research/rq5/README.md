@@ -60,21 +60,24 @@ All four sections are required. Use unique keys and nonblank text.
 | `paper.locator` | Optional table, row or figure identifying the claim. |
 | `paper.dataset`, `paper.task` | Descriptions from the paper. |
 | `paper.metrics` | Nonempty list of mappings, each with a unique PyHealth `name` and finite numeric `reported_value` on the scorer’s scale. |
+| `paper.training` | Optional record of the training settings the source reports, such as `epochs: 50`, with a `comment` that cites the section. The runner never reads these values. |
 | `controls.dataset`, `controls.task` | Public class names exported by `pyhealth.datasets` and `pyhealth.tasks`. Use a name or a mapping with `name` and `params`. |
 | `controls.split.strategy` | Required. Only `patient` is supported. |
 | `controls.split.ratios` | Exactly three finite positive fractions in train, validation, test order. Their sum must be within 0.000001 of 1. |
 | `controls.deviations` | Optional list of nonblank descriptions of differences from the paper. An empty or omitted list means no deviations were recorded. |
 | `controls.seeds` | Nonempty list of distinct integers from 0 through 4294967295. |
+| `controls.training` | Optional training settings shared by both roles. See [Configure training](#configure-training). |
 | `reproduction.model` | Fully qualified public class path to a PyHealth BaseModel subclass. |
 | `baseline.model` | `logistic_regression` for LogisticRegression or `gru` for RNN with `rnn_type` set to `GRU`. |
+| `reproduction.controls_override`, `baseline.controls_override` | Optional training settings for one role. See [Configure training](#configure-training). |
 
 Set constructor arguments directly using `params`. For example, use
 `dataset: {name: MIMIC3Dataset, params: {tables: [DIAGNOSES_ICD]}}` in controls,
 or add `params: {hidden_dim: 64}` alongside the RNN model. Both model roles
 accept optional parameters. Use only public scalar values or lists of scalars.
 Never put paths, credentials or patient information in these fields. Parameters
-are included in reports. The runner owns the dataset root, device, seeds,
-split and training settings. An RNN port can set `params: {rnn_type: GRU}`
+are included in reports. The runner owns the dataset root, device, seeds
+and split. An RNN port can set `params: {rnn_type: GRU}`
 under `reproduction`. Baseline shortcuts reserve `rnn_type` so that `gru`
 always constructs a GRU.
 
@@ -92,9 +95,12 @@ converted to the corresponding fraction for a scorer returning fractions.
 The validator resolves the targets, inspects a single binary, multiclass,
 multilabel, regression, time-series binary or time-series regression output and
 calls the registered scorer on synthetic labels and probabilities. Both roles
-share the metric names in paper order. Probe scores are discarded.
+share the metric names in paper order. Probe scores are discarded. The
+validator also checks each role's optimizer and the shared checkpoint
+selection rule.
 
-`--validate-only` prints the resolved plan without loading the cohort, building
+`--validate-only` prints the resolved plan, including each role's effective
+training settings, without loading the cohort, building
 models, training or creating a run directory. It cannot establish model input
 compatibility or the availability of both classes in a real split. Metrics
 requiring model-specific context, such as the drug interaction matrix for
@@ -140,14 +146,75 @@ entire directory private, including caches, patient splits, logs, processors
 and checkpoints. Keep it outside the checkout. The default device is CPU.
 CUDA and MPS are optional.
 
-Both roles train once per seed for all requested metrics. The shared protocol
-uses 10 epochs, batches of 64, AdamW with learning rate 0.001, weight decay 0
-and maximum gradient norm 5. Trainer restores the checkpoint with the lowest
-validation loss before test scoring. The reproduction runner requires
+Both roles train once per seed for all requested metrics. The default
+protocol uses 10 epochs, batches of 64, AdamW with learning rate 0.001, weight
+decay 0 and maximum gradient norm 5. Trainer restores the checkpoint with the
+lowest validation loss before test scoring. [Configure training](#configure-training)
+changes these settings. The reproduction runner requires
 a saved best checkpoint before scoring. It reuses ModelBenchmark for dataset
 loading, splitting and per-seed evaluation. The leaderboard's ModelBenchmark
 keeps its own training behavior. The [API guide](../../../docs/api/reproductions.rst#how-the-runner-uses-modelbenchmark)
 describes the shared target resolver and atomic JSON writer.
+
+## Configure training
+
+Both roles start from the default protocol above. `controls.training`
+changes it for both roles, and `controls_override.training` under
+`reproduction` or `baseline` changes it for one role. Each level applies only
+the fields it states. Merge the following example into an existing experiment.
+
+```yaml
+paper:
+  training:
+    epochs: 50
+    comment: "Section 4.2 reports 50 epochs and omits the batch size."
+controls:
+  training:
+    epochs: 50
+    batch_size: 64
+    trainer:
+      weight_decay: 0.01
+baseline:
+  model: logistic_regression
+  controls_override:
+    training:
+      optimizer:
+        params: {lr: 0.0005}
+```
+
+- `paper.training` records only what the source reports, so it never changes
+  a training plan. Structured values cannot contain slashes or backslashes.
+  Use `comment` for free text and `controls.deviations` for known departures.
+  Review both for private information before exporting.
+- `epochs` and `batch_size` must be positive integers.
+- `optimizer.target` is a fully qualified `torch.optim.Optimizer` subclass and
+  `optimizer.params` holds its constructor options. Omit `target` to inherit
+  the current optimizer (AdamW by default). The runner matches target paths
+  exactly, including on replay. Changing the path resets inherited parameters
+  even if both paths refer to the same class. Supply a positive finite learning
+  rate when changing paths. Write `0.001` or `1.0e-3` because the YAML loader
+  reads `1e-3` as text. Optimizers that require a closure, such as `LBFGS`,
+  are rejected.
+- Set `trainer.weight_decay` to a nonnegative number. Trainer applies zero
+  decay to biases and LayerNorm weights. It sets decay on both parameter
+  groups, so the runner rejects `optimizer.params.weight_decay`. Positive
+  decay requires an optimizer with a `weight_decay` constructor parameter.
+- `trainer.max_grad_norm` is the clipping norm. Omit it to inherit the shared
+  norm, give a positive number or set `null` to disable clipping.
+- `trainer.monitor` and `trainer.monitor_criterion` select the checkpoint and
+  stay shared by both roles. The default is validation `loss` with `min`. Any
+  other monitor is a scorer key for the task with a known better direction,
+  such as `roc_auc` with `max`. Metrics compared by distance from a target,
+  such as `oe_ratio`, cannot be monitors. A monitor that is not a paper
+  metric is computed on validation samples only. Held-out scores and
+  comparison rows keep the paper's metric list.
+
+A role cannot change the cohort, split, seeds, labels or scoring keys.
+`--validate-only` prints the shared `training` plan and each role's effective
+plan under `training_by_role`. The report keeps both. It also records a
+`selection` entry for each role and seed with the rule, the number of
+validations, the zero-based best epoch and its validation score. A validation monitor
+that is missing or not finite stops the run before it can select a checkpoint.
 
 ## Evaluate saved weights
 
@@ -167,17 +234,24 @@ The runner writes a fresh report and leaves the training run in place.
 Use the original training directory again for each subsequent evaluation.
 
 Keep the dataset, task, patient split, seeds and model pair unchanged. You
-can add cited metrics supported by the same fitted checkpoints. For each seed
-the runner matches both processor snapshots to one cached schema, verifies
-the saved sample indices and patient groups, and loads each role's
-`best.ckpt`. It scores the original test samples without loading raw data,
+can add or remove cited metrics as long as at least one remains and the
+same checkpoints support them.
+
+Each role's effective training settings must match the fitted run. Explicitly
+stating a default is equivalent to inheriting it. Requesting 10 epochs for
+a role fitted with 50 stops replay before any report is written.
+
+For each seed the runner matches both processor snapshots to one cached
+schema, verifies the saved sample indices and patient groups, and loads
+each role's `best.ckpt`. It scores the original test samples without loading raw data,
 refitting processors or training. Missing or inconsistent artifacts stop the
 comparison. Use a compatible checkout and dependencies. The runner does not
 verify code equivalence across revisions or restore optimizer state.
 
 The report preserves the original training settings and lists the requested
-scoring keys in `evaluation_metrics`. It records the scoring revision and metrics alongside the original
-training revision and metric names. The portable command uses `$SAVED_RUN`
+scoring keys in `evaluation_metrics` alongside the original `training_metrics`.
+It retains both revisions and copies the original checkpoint selection when
+available. Older runs without `selection` omit it on replay. The portable command uses `$SAVED_RUN`
 in place of the private path.
 
 ## Interpret and export results

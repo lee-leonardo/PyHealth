@@ -53,7 +53,22 @@ checkpoints and processors together. To score additional metrics, update the
 cited metrics and pass the original directory as ``evaluate_from`` in place of
 ``data_root``. Only open trusted saved runs because processors use pickle.
 Rescoring preserves the original training settings and requires matching
-dataset, task, models, seeds and splits. It does not resume training.
+dataset, task, models, seeds, splits and per-role training settings. It does
+not resume training.
+
+Both roles train with shared defaults: 10 epochs, batches of 64, AdamW with a
+learning rate of 0.001, weight decay 0, gradient clipping at 5 and selection
+by the lowest validation loss. ``controls.training`` changes these settings
+for both roles and ``controls_override.training`` under ``reproduction`` or
+``baseline`` changes them for one role. Checkpoint selection stays shared.
+``plan()`` returns the shared settings under ``training`` and each role's
+effective settings under ``training_by_role``. ``paper.training`` records the
+settings that the cited source reports and never changes a plan. Reports also
+record the observed ``selection`` for each role and seed: the rule, the number
+of validations and the zero-based best epoch and its validation score. Replay
+preserves this evidence when the original run recorded it. The
+`RQ5 README <https://github.com/sunlabuiuc/PyHealth/blob/master/leaderboard/research/rq5/README.md#configure-training>`_
+lists the supported fields and checks.
 
 The runner checks every requested score for both roles and every seed before
 comparing means. A positive port-minus-baseline difference favors the port
@@ -64,10 +79,10 @@ How the runner uses ModelBenchmark
 ----------------------------------
 
 ``ModelReproduction`` inherits dataset loading, patient splitting and per-seed
-evaluation from ``ModelBenchmark``. It overrides ``_train_and_test`` to enforce
-shared training settings and restore the best validation checkpoint before
-scoring. Replay reads the saved splits, processors and checkpoints from the
-same per-seed directories.
+evaluation from ``ModelBenchmark``. It overrides ``_train_and_test`` to train
+each role with its resolved settings, record checkpoint selection and restore
+the best validation checkpoint before scoring. Replay reads the saved splits,
+processors and checkpoints from the same per-seed directories.
 
 Two private benchmark helpers keep the workflows consistent.
 
