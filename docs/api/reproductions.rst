@@ -11,39 +11,29 @@ for the research question.
 Validate an experiment
 ----------------------
 
-From a PyHealth checkout, try the fictional example below. Only load trusted
-configurations because resolving a model imports its Python module.
-
-.. literalinclude:: ../../leaderboard/research/rq5/example.yaml
-   :language: yaml
-
-.. code-block:: bash
-
-   python -m pyhealth.reproductions leaderboard/research/rq5/example.yaml --validate-only
-
-A successful preflight means the registered scorer returned the requested keys
-on synthetic inputs. Check definitions and units against the paper yourself.
-For example, binary ``pr_auc`` computes average precision. Validation cannot tell
-whether a model accepts the real samples or whether the test set includes both
-classes. Metrics requiring a model-specific interaction matrix, including
-``ddi``, remain unsupported.
-
-Train or rescore
-----------------
-
-Use an editable Git checkout and a prepared cohort for a real comparison.
-Keep metrics together only when they share a checkpoint. Dataset and task
-names also accept a mapping with ``name`` and optional ``params``. Model roles
-accept ``params`` alongside ``model``. These arguments appear in reports, so
-keep private data and paths out of the YAML.
+The `RQ5 workflow guide <https://github.com/sunlabuiuc/PyHealth/blob/master/leaderboard/research/rq5/README.md>`_
+covers YAML fields, validation limits, rescoring and export rules.
+From the checkout root, inspect the fictional example without loading data.
+Use only trusted configurations because resolving a model imports Python code.
 
 .. code-block:: python
 
    from pathlib import Path
    from pyhealth.reproductions import Reproduction, load_experiment
 
-   run = Reproduction(load_experiment(Path("experiment.yaml")))
+   example = Path("leaderboard/research/rq5/example.yaml")
+   run = Reproduction(load_experiment(example))
    print(run.plan())
+
+Train or rescore
+----------------
+
+For a real comparison, use an editable checkout, a prepared cohort and
+your own experiment file. Keep the private output directory outside the checkout.
+
+.. code-block:: python
+
+   run = Reproduction(load_experiment(Path("experiment.yaml")))
    report = run.run(data_root=Path("/data/cohort"),
                     output_dir=Path.home() / "private-runs", on_start=print)
    print(report["summary"])

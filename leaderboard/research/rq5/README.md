@@ -1,54 +1,20 @@
 # Validate and run an RQ5 reproduction experiment
 
 Use one YAML file per cited experiment. Group metrics only when they describe
-the same cohort, task, split and fitted checkpoint. From a checkout with
-PyHealth installed, run
-
-```sh
-python -m pyhealth.reproductions experiment.yaml --validate-only
-```
-
-Only validate trusted files. Resolving a model path imports Python code.
-The command prints the paper title and exits with status zero when the
-preflight passes. An invalid file or unsupported output returns a nonzero status.
+the same cohort, task, split and fitted checkpoint. Only validate trusted
+files because resolving a model path imports Python code.
 
 ## Validation example
 
-A ready-to-validate copy is available in [example.yaml](example.yaml).
+From a PyHealth checkout, validate [example.yaml](example.yaml) without
+downloading data. The citation and scores are fictional.
 
-Save this synthetic configuration as `experiment.yaml`. The citation and scores
-are fictional. The real class names let you check the configuration without
-downloading data.
-
-```yaml
-paper:
-  title: "Synthetic binary study"
-  citation: "Example A. Synthetic binary study. Example Journal. 2025;1:1–5."
-  locator: "Table 1"
-  dataset: "Synthetic cohort"
-  task: "Binary outcome prediction"
-  metrics:
-    - name: roc_auc
-      reported_value: 0.84
-    - name: pr_auc
-      reported_value: 0.52
-
-controls:
-  dataset: PhysioNet2012Dataset
-  task: PhysioNet2012Mortality
-  split:
-    strategy: patient
-    ratios: [0.8, 0.1, 0.1]
-  seeds: [42, 1337]
-  deviations:
-    - "The configured cohort differs from the fictional study cohort."
-
-reproduction:
-  model: pyhealth.models.rnn.RNN
-
-baseline:
-  model: logistic_regression
+```sh
+python -m pyhealth.reproductions leaderboard/research/rq5/example.yaml --validate-only
 ```
+
+A successful check prints the paper title and resolved plan. An invalid
+file or unsupported output returns a nonzero status.
 
 ## YAML fields
 
@@ -75,6 +41,9 @@ Set constructor arguments directly using `params`. For example, use
 `dataset: {name: MIMIC3Dataset, params: {tables: [DIAGNOSES_ICD]}}` in controls,
 or add `params: {hidden_dim: 64}` alongside the RNN model. Both model roles
 accept optional parameters. Use only public scalar values or lists of scalars.
+The validator rejects slashes and backslashes in `params` strings, including
+list items. This also rules out labels such as `ICD9/CM`.
+
 Never put paths, credentials or patient information in these fields. Parameters
 are included in reports. The runner owns the dataset root, device, seeds
 and split. An RNN port can set `params: {rnn_type: GRU}`
@@ -106,24 +75,8 @@ compatibility or the availability of both classes in a real split. Metrics
 requiring model-specific context, such as the drug interaction matrix for
 `ddi`, are unsupported.
 
-## Inspect a plan in Python
-
-`load_experiment` checks the YAML structure. Constructing a `Reproduction`
-resolves the targets and checks the scorer. You can inspect the plan without
-starting a run.
-
-```python
-from pathlib import Path
-from pyhealth.reproductions import Reproduction, load_experiment
-
-experiment = load_experiment(Path("experiment.yaml"))
-reproduction = Reproduction(experiment)
-print(reproduction.plan())
-```
-
-For a prepared experiment, `reproduction.run(data_root=Path("data"),
-output_dir=Path("runs"))` returns the aggregate report. Use the CLI to record
-a portable invocation and optionally export to the RQ5 leaderboard directory.
+For Python examples, see the [API guide](../../../docs/api/reproductions.rst).
+Use the CLI to record a portable invocation or export a report.
 
 ## Run a comparison
 
@@ -228,8 +181,7 @@ python -m pyhealth.reproductions "$EXPERIMENT" \
   --evaluate-from "$SAVED_RUN" --output-dir "$OUTPUT_DIR" --device cpu
 ```
 
-In Python, use `reproduction.run(evaluate_from=Path("saved-run"),
-output_dir=Path("runs"))`. Choose an output parent outside the saved run.
+Choose an output parent outside the saved run.
 The runner writes a fresh report and leaves the training run in place.
 Use the original training directory again for each subsequent evaluation.
 
