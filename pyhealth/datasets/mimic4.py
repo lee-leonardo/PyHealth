@@ -358,6 +358,9 @@ class MIMIC4Dataset(BaseDataset):
           https://physionet.org/content/mimic-iv-ed-demo/
 
     Args:
+        root: Common parent for benchmark runners. For each nonempty table
+            list, use its source subdirectory (ehr, note, cxr or ed).
+            Supply either this parent or individual source roots.
         ehr_root: Root directory for MIMIC-IV EHR data
         note_root: Root directory for MIMIC-IV notes data
         cxr_root: Root directory for MIMIC-CXR data
@@ -422,8 +425,18 @@ class MIMIC4Dataset(BaseDataset):
         ed_root: str | None = None,
         ed_tables: list[str] | None = None,
         ed_config_path: str | None = None,
+        *,
+        root: str | None = None,
     ):
         log_memory_usage("Starting MIMIC4Dataset init")
+
+        if root is not None:
+            if any([ehr_root, note_root, cxr_root, ed_root]):
+                raise ValueError("Pass root or individual source roots, not both")
+            ehr_root = os.path.join(root, "ehr") if ehr_tables else None
+            note_root = os.path.join(root, "note") if note_tables else None
+            cxr_root = os.path.join(root, "cxr") if cxr_tables else None
+            ed_root = os.path.join(root, "ed") if ed_tables else None
 
         # We need at least one root directory
         if not any([ehr_root, note_root, cxr_root, ed_root]):
