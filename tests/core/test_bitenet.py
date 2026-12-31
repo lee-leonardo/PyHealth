@@ -714,6 +714,17 @@ class TestBiteNet(unittest.TestCase):
             model.forward_from_embedding(**embedded)["logit"], expected
         )
 
+    def test_legacy_temporal_settings(self):
+        """Legacy position fallback agrees with explicit zero-based positions."""
+        model = BiteNet(
+            self.dataset, interval_key=None, pos_encoding="sinusoidal"
+        ).eval()
+        batch = next(iter(get_dataloader(self.dataset, batch_size=2, shuffle=False)))
+        positions = torch.arange(3).expand(2, -1)
+        torch.testing.assert_close(
+            model(**batch)["logit"], model(**batch, time=positions)["logit"]
+        )
+
     def test_legacy_interval_precedence(self):
         """Legacy lookup prefers interval, then time, then sequence positions."""
         model = BiteNet(self.dataset, embedding_dim=8, interval_key=None).eval()

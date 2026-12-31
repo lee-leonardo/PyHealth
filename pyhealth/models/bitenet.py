@@ -454,7 +454,9 @@ class BiteNet(BaseModel):
             when pooling codes and when using attention to pool visits.
             The default shares one scalar weight per token (Eqs. 6–10).
             Set True to match the authors’ released pooling layer.
-        interval_key: Required batch field when set. Supply a numeric tensor
+        interval_key: Required batch field when set and temporal encoding
+            is enabled. May be supplied directly at forward time. Set to
+            None for legacy lookup and fallback. Supply a numeric tensor
             of nonnegative integer IDs shaped ``[batch_size, seq_len]``, aligned
             to visits. Use a tensor processor to preserve IDs. Learned IDs
             must be smaller than ``max_interval``. Defaults to ``"interval"``.
@@ -677,7 +679,7 @@ class BiteNet(BaseModel):
 
         Args:
             **kwargs: Embedded features, true label tensors, and optional
-                temporal IDs (required when ``interval_key`` is set).
+                temporal IDs (required for named fields when encoding is enabled).
 
         Returns:
             Dictionary containing ``"logit"``, ``"y_prob"``, and optionally
@@ -798,7 +800,7 @@ class BiteNet(BaseModel):
 
         Args:
             **kwargs: Inputs matching dataset processor schemas and optional
-                temporal IDs (required when ``interval_key`` is set).
+                temporal IDs (required for named fields when encoding is enabled).
 
         Returns:
             Dictionary containing ``"logit"``, ``"y_prob"``, and optionally
