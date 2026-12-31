@@ -66,6 +66,7 @@ class AttentionPooling(nn.Module):
     ) -> None:
         super().__init__()
         self.embedding_dim = embedding_dim
+        self.feature_wise = feature_wise
         self.net = nn.Sequential(
             nn.Linear(embedding_dim, embedding_dim),
             nn.ReLU(),
@@ -533,6 +534,8 @@ class BiteNet(BaseModel):
         self.pos_encoding = pos_encoding
         self.max_interval = max_interval
         self.pooling = pooling
+        self.feature_wise_pooling = feature_wise_pooling
+        self.reference_embeddings = reference_embeddings
 
         self.interval_key = interval_key
         if pos_encoding != "none" and interval_key is not None:
@@ -544,9 +547,10 @@ class BiteNet(BaseModel):
                 )
 
         # Protect auxiliary temporal inputs from being treated as code tokens
-        self.code_feature_keys = [
-            k for k in self.feature_keys if k not in ("interval", "time", interval_key)
-        ]
+        temporal_keys = {"interval", "time"}
+        if interval_key is not None:
+            temporal_keys.add(interval_key)
+        self.code_feature_keys = [k for k in self.feature_keys if k not in temporal_keys]
         if not self.code_feature_keys:
             raise ValueError(
                 "BiteNet requires at least one code feature stream in dataset "
@@ -555,11 +559,12 @@ class BiteNet(BaseModel):
 
         self.embedding_model = EmbeddingModel(dataset, embedding_dim)
 
-        # EmbeddingModel builds layers for every schema field. The named
-        # interval field bypasses code embedding and has no trainable projection.
+        # Processors supply the padded time tensors. Only the temporal encoder
+        # consumes them, so keep their projections out of the optimizer.
         layers = self.embedding_model.embedding_layers
-        if interval_key is not None and interval_key in layers:
-            del layers[interval_key]
+        for key in temporal_keys:
+            if key in layers:
+                del layers[key]
 
         # Temporal position / interval encoding
         self.temporal_encoding = BiteNetTemporalEncoding(

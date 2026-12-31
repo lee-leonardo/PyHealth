@@ -500,6 +500,56 @@ class TestBiteNet(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "max_interval"):
                     temporal(seq_len=3, batch_size=1)
 
+    def test_combined_reference_options(self):
+        """Use the same padded histories through both paths with both options on."""
+        dataset = interval_dataset(key="interval")
+        batch = next(iter(get_dataloader(dataset, batch_size=2, shuffle=False)))
+        model = BiteNet(
+            dataset,
+            embedding_dim=8,
+            reference_embeddings=True,
+            feature_wise_pooling=True,
+        ).eval()
+        self.assertTrue(model.reference_embeddings)
+        self.assertTrue(model.feature_wise_pooling)
+        self.assertTrue(model.intra_visit_pool.feature_wise)
+        embedded = model.embedding_model({"conditions": batch["conditions"]})
+        direct = model.forward_from_embedding(**embedded, interval=batch["interval"])
+        output = model(**batch)
+        torch.testing.assert_close(output["logit"], direct["logit"])
+        self.assertTrue(torch.isfinite(output["loss"]))
+        output["loss"].backward()
+        for name, param in model.named_parameters():
+            if param.requires_grad and param.numel():
+                self.assertIsNotNone(param.grad, name)
+                self.assertTrue(torch.isfinite(param.grad).all(), name)
+
+    def test_auxiliary_projections(self):
+        """Exclude both legacy aliases even when a custom key is selected."""
+        dataset = create_sample_dataset(
+            samples=[
+                {
+                    "patient_id": f"p{i}",
+                    "conditions": [["a"]],
+                    "time": [1],
+                    "interval": [1],
+                    "day_ids": [1],
+                    "label": i,
+                }
+                for i in (0, 1)
+            ],
+            input_schema={
+                "conditions": "nested_sequence",
+                "time": "tensor",
+                "interval": "tensor",
+                "day_ids": "tensor",
+            },
+            output_schema={"label": "binary"},
+            dataset_name="test_bitenet_aliases",
+        )
+        model = BiteNet(dataset, interval_key="day_ids")
+        self.assertEqual(list(model.embedding_model.embedding_layers), ["conditions"])
+
     def test_embedding_compatibility(self):
         """Default lookup is unscaled. Precomputed embeddings are never scaled twice."""
         dataset = interval_dataset()
@@ -704,6 +754,7 @@ class TestBiteNet(unittest.TestCase):
         model = BiteNet(dataset=ds, embedding_dim=32, heads=1, interval_key=None)
         self.assertEqual(model.code_feature_keys, ["conditions"])
         self.assertEqual(model.fc.in_features, 32)
+        self.assertNotIn("interval", model.embedding_model.embedding_layers)
 
         loader = get_dataloader(ds, batch_size=2, shuffle=False)
         batch = next(iter(loader))
