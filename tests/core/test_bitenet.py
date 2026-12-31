@@ -621,6 +621,49 @@ class TestBiteNet(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "vocabulary"):
             BiteNet(self.dataset, interval_key="procedures")
 
+    def test_interval_validation_across_input_paths(self):
+        """Reject invalid IDs before lookup, including in legacy batches."""
+        dataset = interval_dataset(key="interval")
+        batch = next(iter(get_dataloader(dataset, batch_size=2, shuffle=False)))
+        ids = batch.pop("interval")
+        for key in ("interval", None):
+            model = BiteNet(dataset, interval_key=key, embedding_dim=8)
+            for invalid, error in (
+                ((), ValueError),
+                (ids.bool(), TypeError),
+                ((ids.bool(), ids), TypeError),
+                (ids.cfloat(), TypeError),
+                (-ids, ValueError),
+                (ids + 0.5, ValueError),
+                (ids * float("nan"), ValueError),
+                (ids * float("inf"), ValueError),
+                (ids + 500, ValueError),
+            ):
+                with self.subTest(key=key, value=invalid), self.assertRaises(error):
+                    model(**batch, interval=invalid)
+
+    def test_learned_interval_bounds(self):
+        """Validate table size, raw IDs and generated positions without clipping."""
+        for size in (0, -1):
+            with self.assertRaisesRegex(ValueError, "max_interval"):
+                BiteNetTemporalEncoding(4, max_interval=size)
+        temporal = BiteNetTemporalEncoding(4, max_interval=10)
+        for ids in (None, torch.tensor([[500]])):
+            with self.assertRaisesRegex(ValueError, "max_interval"):
+                temporal(seq_len=11, interval_ids=ids)
+        self.assertEqual(temporal(seq_len=10).shape, (1, 10, 4))
+
+    def test_disabled_intervals(self):
+        """Disabling time needs neither a time field nor a valid time tensor."""
+        model = BiteNet(self.dataset, embedding_dim=8, pos_encoding="none").eval()
+        batch = next(iter(get_dataloader(self.dataset, batch_size=2, shuffle=False)))
+        embedded = model.embedding_model({k: batch[k] for k in model.code_feature_keys})
+        expected = model(**batch)["logit"]
+        torch.testing.assert_close(model(**batch, interval=())["logit"], expected)
+        torch.testing.assert_close(
+            model.forward_from_embedding(**embedded)["logit"], expected
+        )
+
     def test_legacy_interval_precedence(self):
         """Legacy lookup prefers interval, then time, then sequence positions."""
         model = BiteNet(self.dataset, embedding_dim=8, interval_key=None).eval()
