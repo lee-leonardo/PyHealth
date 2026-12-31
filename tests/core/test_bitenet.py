@@ -9,16 +9,16 @@ import torch
 
 from pyhealth.datasets import create_sample_dataset, get_dataloader
 from pyhealth.models import BiteNet
+from pyhealth.models.bitenet import (
+    AttentionPooling,
+    BiteNetEncoder,
+    BiteNetTemporalEncoding,
+)
 from tests.core.bitenet_fixtures import (
     embedding_reference,
     interval_dataset,
     pooling_reference,
     set_pooling_weights,
-)
-from pyhealth.models.bitenet import (
-    AttentionPooling,
-    BiteNetEncoder,
-    BiteNetTemporalEncoding,
 )
 
 
@@ -274,7 +274,7 @@ class TestBiteNet(unittest.TestCase):
                 attn.out_proj.bias.fill_(1)
                 inputs = []
                 hook = layer.norm1.register_forward_pre_hook(
-                    lambda module, args: inputs.append(args[0])
+                    lambda module, args, sink=inputs: sink.append(args[0])
                 )
                 try:
                     encoder(x)
